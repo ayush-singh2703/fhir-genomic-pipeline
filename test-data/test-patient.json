@@ -1,0 +1,11 @@
+{
+  "resourceType": "Patient",
+  "name": [
+    {
+      "family": "Smith",
+      "given": ["John"]
+    }
+  ],
+  "gender": "male",
+  "birthDate": "1985-06-15"
+}
