@@ -1,0 +1,68 @@
+# Pipeline database (orders table). Same image and credentials as docker-compose.yml.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pipeline-db-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pipeline-db
+  labels:
+    app: pipeline-db
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: pipeline-db
+  template:
+    metadata:
+      labels:
+        app: pipeline-db
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: postgres:16
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: pipeline_db
+            - name: POSTGRES_USER
+              value: pipeline
+            - name: POSTGRES_PASSWORD
+              value: pipeline
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "pipeline", "-d", "pipeline_db"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: pipeline-db-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pipeline-db
+spec:
+  selector:
+    app: pipeline-db
+  ports:
+    - port: 5432
+      targetPort: 5432

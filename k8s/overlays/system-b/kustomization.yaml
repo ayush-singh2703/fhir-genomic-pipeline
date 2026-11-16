@@ -1,0 +1,15 @@
+# System B: Kubernetes + fixed exponential retry
+#   kubectl apply -k k8s/overlays/system-b
+# The only difference between the two overlays is RETRY_STRATEGY.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target:
+      kind: Deployment
+      name: processing-service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: FIXED

@@ -1,0 +1,67 @@
+# processing-service: 2 fixed replicas, no HPA. Same image and resource limits as docker-compose.yml.
+# restartPolicy is Always (the Kubernetes default), so a crashed container is restarted.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: processing-service
+  labels:
+    app: processing-service
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: processing-service
+  template:
+    metadata:
+      labels:
+        app: processing-service
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: processing-service
+          image: genomicpipeline/processing-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8082
+          env:
+            # Must stay the first env entry: the overlays patch env/0
+            - name: RETRY_STRATEGY
+              value: FIXED
+            - name: PIPELINE_DB_URL
+              value: jdbc:postgresql://pipeline-db:5432/pipeline_db
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          # Liveness checks only the JVM/app state, NOT the database, so a database
+          # outage does not make Kubernetes kill healthy Pods
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8082
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8082
+            initialDelaySeconds: 20
+            periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: processing-service
+spec:
+  type: ClusterIP
+  selector:
+    app: processing-service
+  ports:
+    - port: 8082
+      targetPort: 8082

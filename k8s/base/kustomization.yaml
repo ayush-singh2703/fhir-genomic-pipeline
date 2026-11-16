@@ -1,0 +1,15 @@
+# Shared Kubernetes manifests for System B and System B-AORA.
+# Apply an overlay, not this folder directly:
+#   kubectl apply -k k8s/overlays/system-b
+#   kubectl apply -k k8s/overlays/system-b-aora
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: genomic-pipeline
+resources:
+  - namespace.yaml
+  - kafka.yaml
+  - pipeline-db.yaml
+  - hapi-fhir.yaml
+  - order-service.yaml
+  - processing-service.yaml
+  - mock-lab-service.yaml

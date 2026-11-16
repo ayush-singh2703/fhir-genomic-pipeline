@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Aggregator only: lets IntelliJ open the repo root as one project and lets
+  `mvn package` at the root build all three services. Each service still has
+  its own pom.xml, Spring Boot parent, and its own Docker image.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>genomicpipeline</groupId>
+    <artifactId>genomic-pipeline</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>genomic-pipeline</name>
+
+    <modules>
+        <module>order-service</module>
+        <module>processing-service</module>
+        <module>mock-lab-service</module>
+    </modules>
+</project>

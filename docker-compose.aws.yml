@@ -1,0 +1,120 @@
+# =============================================================================
+# System A on AWS (docker-host): Docker baseline with fixed exponential retry
+#
+#   docker compose -f docker-compose.aws.yml build
+#   docker compose -f docker-compose.aws.yml up -d
+#
+# Same as docker-compose.yml except that HAPI FHIR is NOT started here: it runs
+# on data-host and is shared by all three systems. Set its address with
+# HAPI_FHIR_BASE_URL (default: data-host's private IP).
+#
+# Deliberately NO restart policy: a crashed container stays down, which is the
+# Docker baseline being compared against Kubernetes self-healing.
+# =============================================================================
+
+name: fhir-genomic-pipeline
+
+x-app-limits: &app-limits
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 768M
+
+services:
+
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: kafka
+    ports:
+      - "29092:29092"   # external listener for the experiment runner on this host
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  pipeline-db:
+    image: postgres:16
+    container_name: pipeline-db
+    environment:
+      POSTGRES_DB: pipeline_db
+      POSTGRES_USER: pipeline
+      POSTGRES_PASSWORD: pipeline
+    ports:
+      - "5433:5432"
+    volumes:
+      - pipeline-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pipeline -d pipeline_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  order-service:
+    build: ./order-service
+    image: genomicpipeline/order-service:latest
+    container_name: order-service
+    <<: *app-limits
+    depends_on:
+      kafka:
+        condition: service_healthy
+      pipeline-db:
+        condition: service_healthy
+    environment:
+      # HAPI FHIR on data-host (private IP, stays the same across stop/start)
+      HAPI_FHIR_BASE_URL: ${HAPI_FHIR_BASE_URL:-http://172.31.28.188:8081/fhir}
+      PIPELINE_DB_URL: jdbc:postgresql://pipeline-db:5432/pipeline_db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8080:8080"
+
+  processing-service:
+    build: ./processing-service
+    image: genomicpipeline/processing-service:latest
+    container_name: processing-service
+    <<: *app-limits
+    depends_on:
+      kafka:
+        condition: service_healthy
+      pipeline-db:
+        condition: service_healthy
+    environment:
+      RETRY_STRATEGY: ${RETRY_STRATEGY:-FIXED}
+      PIPELINE_DB_URL: jdbc:postgresql://pipeline-db:5432/pipeline_db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8082:8082"
+
+  mock-lab-service:
+    build: ./mock-lab-service
+    image: genomicpipeline/mock-lab-service:latest
+    container_name: mock-lab-service
+    <<: *app-limits
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8083:8083"
+
+volumes:
+  pipeline-db-data:
