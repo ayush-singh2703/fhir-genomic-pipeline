@@ -34,6 +34,17 @@ vpc:
 iam:
   withOIDC: false
 
+# Lets the runner machine (EC2 role eks-runner) deploy and control the cluster.
+# The role must exist before the cluster is created.
+accessConfig:
+  authenticationMode: API_AND_CONFIG_MAP
+  accessEntries:
+    - principalARN: arn:aws:iam::699073937140:role/eks-runner
+      accessPolicies:
+        - policyARN: arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy
+          accessScope:
+            type: cluster
+
 addons:
   - name: vpc-cni
   - name: coredns
