@@ -1,0 +1,55 @@
+# EKS cluster for Systems B and B-AORA
+#
+#   Create (about 15-20 min):  eksctl create cluster -f eks/cluster.yaml
+#   Delete (end of session):   eksctl delete cluster -f eks/cluster.yaml --wait
+#
+# The control plane is billed hourly while the cluster exists, so delete it at
+# the end of every working session and create it again at the next one.
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: genomic-pipeline
+  region: eu-north-1
+
+# Same default VPC as data-host and docker-host, so the cluster reaches HAPI
+# privately. EKS needs subnets in at least two zones for the control plane.
+vpc:
+  id: vpc-0be19b1b2bbcb3026
+  subnets:
+    public:
+      eu-north-1a: { id: subnet-091f590afbc55a0ad }
+      eu-north-1b: { id: subnet-0cceb090c61ae5be2 }
+      eu-north-1c: { id: subnet-041ae0cb302258ac7 }
+
+# OIDC lets the EBS storage driver get its own IAM permissions
+iam:
+  withOIDC: true
+
+addons:
+  - name: vpc-cni
+  - name: coredns
+  - name: kube-proxy
+  # Needed for the pipeline database's persistent volume (gp3 StorageClass)
+  - name: aws-ebs-csi-driver
+    wellKnownPolicies:
+      ebsCSIController: true
+
+managedNodeGroups:
+  - name: workers
+    # Same instance type, disk and zone as System A's docker-host, so the
+    # Docker and Kubernetes systems run on identical worker hardware and have
+    # the same network distance to HAPI on data-host
+    instanceType: m7i-flex.large
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    volumeSize: 30
+    volumeType: gp3
+    availabilityZones: ["eu-north-1b"]
+    # Same security group as the other instances: lets the node reach HAPI
+    # (data-host) and lets the runner machine reach the node's NodePorts
+    securityGroups:
+      attachIDs: ["sg-0c04b2cc41d03a916"]
+    labels:
+      role: workers
