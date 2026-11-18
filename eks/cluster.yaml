@@ -5,12 +5,21 @@
 #
 # The control plane is billed hourly while the cluster exists, so delete it at
 # the end of every working session and create it again at the next one.
+#
+# No IAM OIDC provider / IRSA: this account's organisation policy (SCP) denies
+# OIDC providers, so no add-on that needs IRSA is installed. The pipeline
+# database stores its data on the node's local disk (hostPath, see the
+# aws-eks-system-b overlay) instead of an EBS volume.
 apiVersion: eksctl.io/v1alpha5
 kind: ClusterConfig
 
 metadata:
   name: genomic-pipeline
   region: eu-north-1
+
+# Keep classic managed node groups (eksctl will default to Auto Mode in future)
+autoModeConfig:
+  enabled: false
 
 # Same default VPC as data-host and docker-host, so the cluster reaches HAPI
 # privately. EKS needs subnets in at least two zones for the control plane.
@@ -22,18 +31,13 @@ vpc:
       eu-north-1b: { id: subnet-0cceb090c61ae5be2 }
       eu-north-1c: { id: subnet-041ae0cb302258ac7 }
 
-# OIDC lets the EBS storage driver get its own IAM permissions
 iam:
-  withOIDC: true
+  withOIDC: false
 
 addons:
   - name: vpc-cni
   - name: coredns
   - name: kube-proxy
-  # Needed for the pipeline database's persistent volume (gp3 StorageClass)
-  - name: aws-ebs-csi-driver
-    wellKnownPolicies:
-      ebsCSIController: true
 
 managedNodeGroups:
   - name: workers
