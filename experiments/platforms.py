@@ -120,8 +120,12 @@ class KubernetesPlatform(Platform):
     def prepare(self):
         # Make sure the database is back after a previous outage run
         self._kubectl("scale", "deployment/pipeline-db", "--replicas=1")
+        # On AWS, HAPI runs outside the cluster (data-host), so only wait for
+        # the deployments that actually exist in this namespace
+        existing = set(self._kubectl("get", "deployments", "-o", "name").split())
         for deployment in self.DEPLOYMENTS:
-            self._kubectl("rollout", "status", f"deployment/{deployment}", "--timeout=300s")
+            if f"deployment.apps/{deployment}" in existing:
+                self._kubectl("rollout", "status", f"deployment/{deployment}", "--timeout=300s")
         self._kubectl("wait", "--for=condition=Ready", "pod", "--all", "--timeout=300s")
         self.wait_for_order_service()
 
