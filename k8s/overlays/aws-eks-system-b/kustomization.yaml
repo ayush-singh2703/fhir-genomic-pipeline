@@ -1,0 +1,98 @@
+# System B on AWS EKS: Kubernetes + fixed exponential retry
+#   kubectl apply -k k8s/overlays/aws-eks-system-b
+#
+# Differences from the base:
+#  - images come from Amazon ECR (account 699073937140, eu-north-1)
+#  - HAPI FHIR is NOT deployed in the cluster; the Order Service uses the
+#    shared HAPI on data-host (private IP), exactly like System A
+#  - Kafka's external listener is advertised on the node's own IP, so the
+#    experiment runner (on another EC2 instance) can reach it
+#  - a gp3 default StorageClass for the pipeline database volume
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - storageclass.yaml
+
+images:
+  - name: genomicpipeline/order-service
+    newName: 699073937140.dkr.ecr.eu-north-1.amazonaws.com/genomicpipeline/order-service
+    newTag: latest
+  - name: genomicpipeline/processing-service
+    newName: 699073937140.dkr.ecr.eu-north-1.amazonaws.com/genomicpipeline/processing-service
+    newTag: latest
+  - name: genomicpipeline/mock-lab-service
+    newName: 699073937140.dkr.ecr.eu-north-1.amazonaws.com/genomicpipeline/mock-lab-service
+    newTag: latest
+
+patches:
+  # Retry strategy for this system (System B-AORA overrides this)
+  - target:
+      kind: Deployment
+      name: processing-service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: FIXED
+  # Order Service -> shared HAPI FHIR on data-host
+  - target:
+      kind: Deployment
+      name: order-service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: http://172.31.28.188:8081/fhir
+  # Always pull from ECR so a newly pushed image is used after a rollout
+  - target:
+      kind: Deployment
+      name: order-service|processing-service|mock-lab-service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Always
+  # Kafka: advertise the external listener on the node's IP (downward API)
+  - target:
+      kind: Deployment
+      name: kafka
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/0
+        value:
+          name: HOST_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.hostIP
+      - op: replace
+        path: /spec/template/spec/containers/0/env/4/value
+        value: PLAINTEXT://kafka:9092,EXTERNAL://$(HOST_IP):30092
+  # Do not run HAPI FHIR or its database inside the cluster
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: hapi-fhir
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: hapi-fhir
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: fhir-postgres
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: fhir-postgres
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: fhir-postgres-data

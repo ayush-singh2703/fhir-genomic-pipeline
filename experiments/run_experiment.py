@@ -26,6 +26,7 @@ import argparse
 import csv
 import datetime as dt
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -81,6 +82,9 @@ def parse_args():
     parser.add_argument("--compose-file", default="docker-compose.yml",
                         help="System A compose file, relative to the repo root "
                              "(use docker-compose.aws.yml on AWS)")
+    parser.add_argument("--use-node-ip", action="store_true",
+                        help="Kubernetes only: reach the Order Service and Kafka on the "
+                             "worker node's IP (use on EKS, where the runner is a separate machine)")
     parser.add_argument("--skip-prepare", action="store_true",
                         help="do not restart/check services before the run")
     return parser.parse_args()
@@ -91,6 +95,16 @@ def build_platform(args):
     endpoints = DEFAULT_ENDPOINTS[platform_name]
     order_url = args.order_url or endpoints["order_url"]
     kafka = args.kafka or endpoints["kafka"]
+    if platform_name == "kubernetes" and args.use_node_ip:
+        # EKS: the runner is on another machine, so reach the NodePorts on the
+        # worker node's private IP (looked up fresh, since nodes are recreated)
+        node_ip = subprocess.run(
+            ["kubectl", "get", "nodes", "-o",
+             "jsonpath={.items[0].status.addresses[?(@.type==\"InternalIP\")].address}"],
+            capture_output=True, text=True, check=True).stdout.strip()
+        order_url = args.order_url or f"http://{node_ip}:30080"
+        kafka = args.kafka or f"{node_ip}:30092"
+        print(f"Kubernetes node IP {node_ip}: Order Service {order_url}, Kafka {kafka}", flush=True)
     if platform_name == "docker":
         return DockerPlatform(order_url, kafka, ROOT / args.compose_file, retry_strategy=strategy)
     return KubernetesPlatform(order_url, kafka, namespace=args.namespace)

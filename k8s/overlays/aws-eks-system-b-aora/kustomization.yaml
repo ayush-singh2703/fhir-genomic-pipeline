@@ -1,0 +1,15 @@
+# System B-AORA on AWS EKS: Kubernetes + AORA
+#   kubectl apply -k k8s/overlays/aws-eks-system-b-aora
+# Identical to aws-eks-system-b except RETRY_STRATEGY.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../aws-eks-system-b
+patches:
+  - target:
+      kind: Deployment
+      name: processing-service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: AORA
