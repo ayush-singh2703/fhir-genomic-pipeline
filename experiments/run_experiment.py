@@ -85,6 +85,8 @@ def parse_args():
     parser.add_argument("--use-node-ip", action="store_true",
                         help="Kubernetes only: reach the Order Service and Kafka on the "
                              "worker node's IP (use on EKS, where the runner is a separate machine)")
+    parser.add_argument("--keep-broker", action="store_true",
+                        help="do not start each run with a fresh Kafka broker")
     parser.add_argument("--skip-prepare", action="store_true",
                         help="do not restart/check services before the run")
     return parser.parse_args()
@@ -227,11 +229,18 @@ def write_csv(path, rows):
 def append_summary(results_dir, summary):
     path = results_dir / "runs.csv"
     flat = {k: (json.dumps(v) if isinstance(v, dict) else v) for k, v in summary.items()}
-    exists = path.exists()
-    with open(path, "a", newline="") as f:
+    if path.exists() and path.stat().st_size > 0:
+        # Write the row under the file's existing header, so columns never shift
+        with open(path, newline="") as f:
+            header = next(csv.reader(f))
+        if set(flat) - set(header):
+            raise RuntimeError(f"{path} has an older header; run experiments/backfill_lag_metrics.py first")
+        with open(path, "a", newline="") as f:
+            csv.DictWriter(f, fieldnames=header, restval="").writerow(flat)
+        return
+    with open(path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(flat.keys()))
-        if not exists:
-            writer.writeheader()
+        writer.writeheader()
         writer.writerow(flat)
 
 
@@ -251,7 +260,7 @@ def run_once(args, repeat_index):
     log(f"run {run_id}")
     if not args.skip_prepare:
         log(f"preparing {platform.name} platform")
-        platform.prepare()
+        platform.prepare(fresh_broker=not args.keep_broker)
 
     # Clean slate: let anything left in Kafka from earlier runs drain, then
     # empty the orders table (IDs keep increasing, so old messages never match)

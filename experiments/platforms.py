@@ -26,8 +26,15 @@ class Platform:
         self.order_url = order_url.rstrip("/")
         self.kafka_bootstrap = kafka_bootstrap
 
-    def prepare(self):
-        """Bring every service back to a healthy state before a run."""
+    def prepare(self, fresh_broker=True):
+        """Bring every service back to a healthy state before a run.
+
+        fresh_broker: start from an empty Kafka broker (Kafka keeps its log in
+        the container's /tmp, so recreating it clears every topic and consumer
+        offset), then restart the services so they reconnect and recreate their
+        topics. Without this, a run that ends with orders still in Kafka (e.g.
+        System A after a crash) leaves a backlog that the next run inherits.
+        """
         raise NotImplementedError
 
     def stop_database(self):
@@ -64,10 +71,14 @@ class DockerPlatform(Platform):
         self.compose_file = compose_file
         self.retry_strategy = retry_strategy
 
-    def prepare(self):
+    def prepare(self, fresh_broker=True):
         # Restarts anything a previous run crashed; does not rebuild images
         env_prefix = ["env", f"RETRY_STRATEGY={self.retry_strategy}"]
-        _run(env_prefix + ["docker", "compose", "-f", str(self.compose_file), "up", "-d"])
+        compose = ["docker", "compose", "-f", str(self.compose_file)]
+        if fresh_broker:
+            # Removes the containers (not the pipeline-db volume); Kafka comes back empty
+            _run(env_prefix + compose + ["down"])
+        _run(env_prefix + compose + ["up", "-d"])
         self.wait_for_order_service()
         for url in self.HEALTH_URLS:
             deadline = time.time() + 180
@@ -109,6 +120,7 @@ class KubernetesPlatform(Platform):
     """Systems B and B-AORA. Kubernetes restarts crashed containers itself."""
     name = "kubernetes"
     DEPLOYMENTS = ["kafka", "pipeline-db", "hapi-fhir", "order-service", "processing-service", "mock-lab-service"]
+    APP_DEPLOYMENTS = ["order-service", "processing-service", "mock-lab-service"]
 
     def __init__(self, order_url, kafka_bootstrap, namespace="genomic-pipeline"):
         super().__init__(order_url, kafka_bootstrap)
@@ -117,9 +129,16 @@ class KubernetesPlatform(Platform):
     def _kubectl(self, *args, check=True):
         return _run(["kubectl", "-n", self.namespace, *args], check=check)
 
-    def prepare(self):
+    def prepare(self, fresh_broker=True):
         # Make sure the database is back after a previous outage run
         self._kubectl("scale", "deployment/pipeline-db", "--replicas=1")
+        if fresh_broker:
+            # New Kafka Pod = empty broker; then restart the services so they reconnect
+            self._kubectl("delete", "pod", "-l", "app=kafka", "--wait=true")
+            self._kubectl("rollout", "status", "deployment/kafka", "--timeout=300s")
+            self._kubectl("wait", "--for=condition=Ready", "pod", "-l", "app=kafka", "--timeout=300s")
+            for deployment in self.APP_DEPLOYMENTS:
+                self._kubectl("rollout", "restart", f"deployment/{deployment}")
         # On AWS, HAPI runs outside the cluster (data-host), so only wait for
         # the deployments that actually exist in this namespace
         existing = set(self._kubectl("get", "deployments", "-o", "name").split())
