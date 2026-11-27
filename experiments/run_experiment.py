@@ -338,6 +338,10 @@ def run_once(args, repeat_index):
     log(f"completion rate {summary['completion_rate']}, MTTR {summary['mttr_first_completion_s']} s, "
         f"lost {summary['lost']}, pending {summary['pending_in_kafka']}, retries {summary['retries']}, "
         f"DLQ {summary['dlq']} ({summary['dlq_invalid']} invalid)")
+    log(f"max lag after fault: all groups {summary['max_lag_after_fault']}, "
+        f"processing (AORA) {summary['max_processing_lag_after_fault']}, "
+        f"mock lab {summary['max_mock_lab_lag_after_fault']}; "
+        f"retries by lag band {summary['retries_by_lag_band']}")
     log(f"results in {run_dir}")
     return summary
 
